@@ -1,6 +1,7 @@
 """Pipeline Prefect : orchestre les étapes du projet ML (churn)."""
 
 import argparse
+import os
 import subprocess  # nosec B404
 import sys
 
@@ -15,6 +16,9 @@ from model_pipeline import (
     train_model,
 )
 
+# Dépôt Git distant (à adapter avec ton URL GitHub)
+REPO_URL = os.getenv("GIT_REPO_URL", "https://github.com/haninlamouchi/ml_project.git")
+CLONE_DIR = "ml_project_clone"
 DATA_PATH = "Churn_Modelling.csv"
 MODEL_PATH = "classifier.joblib"
 # On ne vise que nos fichiers (sinon l'analyse scanne aussi le venv)
@@ -41,6 +45,16 @@ def run_command(command):
     """Exécute une commande système et lève une erreur si elle échoue."""
     print(f"$ {' '.join(command)}")
     subprocess.run(command, check=True)  # nosec B603
+
+
+# ----------------------------- TASK : Git --------------------------------
+@task(name="Récupération du projet (Git)")
+def fetch_project():
+    """Met à jour le projet depuis Git (pull), ou le clone s'il est absent."""
+    if os.path.isdir(".git"):
+        run_command(["git", "pull", "--ff-only"])
+    else:
+        run_command(["git", "clone", REPO_URL, CLONE_DIR])
 
 
 # ----------------------------- TASKS : code ------------------------------
@@ -117,6 +131,12 @@ def predict_task(model):
 
 
 # ----------------------------- FLOWS -------------------------------------
+@flow(name="fetch")
+def fetch_flow():
+    """Flow : récupération du projet depuis le dépôt Git."""
+    fetch_project()
+
+
 @flow(name="install")
 def install_flow():
     """Flow : installation des dépendances."""
@@ -152,7 +172,8 @@ def evaluate_flow():
 
 @flow(name="all")
 def all_flow():
-    """Flow complet : code -> données -> entraînement -> évaluation."""
+    """Flow complet : git -> code -> données -> entraînement -> évaluation."""
+    fetch_project()
     code_flow()
     x_train, x_test, y_train, y_test = prepare_task()
     model = train_task(x_train, y_train)
@@ -162,6 +183,7 @@ def all_flow():
 
 
 FLOWS = {
+    "fetch": fetch_flow,
     "install": install_flow,
     "code": code_flow,
     "train": train_flow,
