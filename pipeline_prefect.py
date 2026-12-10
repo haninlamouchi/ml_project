@@ -26,8 +26,18 @@ CODE_FILES = [
     "model_pipeline.py",
     "main.py",
     "pipeline_prefect.py",
+    "app.py",
     "test_model_pipeline.py",
 ]
+BANDIT_FILES = [name for name in CODE_FILES if not name.startswith("test_")]
+API_HOST = "0.0.0.0"  # nosec B104
+API_PORT = "8000"
+# Docker (à adapter : ton compte Docker Hub et ton nom d'image)
+DOCKER_USER = os.getenv("DOCKER_USER", "hanin328")
+IMAGE_NAME = os.getenv("IMAGE_NAME", "hanin_lamouchi_4ds17_mlops")
+IMAGE_TAG = "latest"
+CONTAINER_NAME = "churn-api"
+REMOTE_IMAGE = f"{DOCKER_USER}/{IMAGE_NAME}:{IMAGE_TAG}"
 FEATURES = [
     "CreditScore",
     "Gender",
@@ -79,13 +89,68 @@ def check_quality():
 @task(name="Sécurité du code")
 def check_security():
     """Analyse les failles de sécurité avec bandit."""
-    run_command([sys.executable, "-m", "bandit", "-q", *CODE_FILES[:3]])
+    run_command([sys.executable, "-m", "bandit", "-q", *BANDIT_FILES])
 
 
 @task(name="Tests unitaires")
 def run_tests():
     """Exécute les tests unitaires avec pytest."""
     run_command([sys.executable, "-m", "pytest", "-q", "test_model_pipeline.py"])
+
+
+# ----------------------------- TASK : API --------------------------------
+@task(name="Lancement de l'API FastAPI")
+def start_api():
+    """Démarre l'API avec uvicorn (reste actif jusqu'à Ctrl+C)."""
+    run_command(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app:app",
+            "--host",
+            API_HOST,
+            "--port",
+            API_PORT,
+        ]
+    )
+
+
+# ----------------------------- TASKS : Docker ----------------------------
+@task(name="Docker : construction de l'image")
+def docker_build():
+    """Construit l'image Docker de l'API."""
+    run_command(["docker", "build", "-t", f"{IMAGE_NAME}:{IMAGE_TAG}", "."])
+
+
+@task(name="Docker : tag de l'image")
+def docker_tag():
+    """Associe l'image à ton compte Docker Hub."""
+    run_command(["docker", "tag", f"{IMAGE_NAME}:{IMAGE_TAG}", REMOTE_IMAGE])
+
+
+@task(name="Docker : push vers Docker Hub")
+def docker_push():
+    """Envoie l'image sur Docker Hub (nécessite `docker login` au préalable)."""
+    run_command(["docker", "push", REMOTE_IMAGE])
+
+
+@task(name="Docker : lancement du conteneur")
+def docker_run():
+    """Lance le conteneur de l'API (remplace l'ancien s'il existe)."""
+    run_command(["docker", "rm", "-f", CONTAINER_NAME])
+    run_command(
+        [
+            "docker",
+            "run",
+            "-d",
+            "-p",
+            f"{API_PORT}:8000",
+            "--name",
+            CONTAINER_NAME,
+            f"{IMAGE_NAME}:{IMAGE_TAG}",
+        ]
+    )
 
 
 # ----------------------------- TASKS : ML --------------------------------
@@ -137,6 +202,21 @@ def fetch_flow():
     fetch_project()
 
 
+@flow(name="api")
+def api_flow():
+    """Flow : lancement de l'API de prédiction."""
+    start_api()
+
+
+@flow(name="cd")
+def cd_flow():
+    """Flow CD : construction, lancement et publication de l'image Docker."""
+    docker_build()
+    docker_run()
+    docker_tag()
+    docker_push()
+
+
 @flow(name="install")
 def install_flow():
     """Flow : installation des dépendances."""
@@ -183,6 +263,8 @@ def all_flow():
 
 
 FLOWS = {
+    "cd": cd_flow,
+    "api": api_flow,
     "fetch": fetch_flow,
     "install": install_flow,
     "code": code_flow,

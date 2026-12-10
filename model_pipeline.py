@@ -1,3 +1,5 @@
+"""Fonctions modulaires du pipeline ML (prédiction du churn)."""
+
 import joblib
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -11,10 +13,35 @@ from sklearn.preprocessing import LabelEncoder
 
 COLUMNS_TO_DROP = ["RowNumber", "CustomerId", "Surname", "Geography"]
 TARGET = "Exited"
+FEATURES = [
+    "CreditScore",
+    "Gender",
+    "Age",
+    "Tenure",
+    "Balance",
+    "NumOfProducts",
+    "HasCrCard",
+    "IsActiveMember",
+    "EstimatedSalary",
+]
 
 
 def prepare_data(csv_path, test_size=0.2, random_state=1):
-    """Charge le CSV, le prétraite et renvoie les jeux train/test."""
+    """Charge le CSV, le prétraite et renvoie les jeux train/test.
+
+    Étapes (identiques au notebook) :
+      - suppression des colonnes inutiles,
+      - encodage de 'Gender' avec LabelEncoder,
+      - séparation X / y puis train/test split.
+
+    Args:
+        csv_path (str): chemin du fichier CSV.
+        test_size (float): proportion du jeu de test.
+        random_state (int): graine aléatoire du split.
+
+    Returns:
+        tuple: x_train, x_test, y_train, y_test
+    """
     df = pd.read_csv(csv_path)
 
     if TARGET not in df.columns:
@@ -60,3 +87,24 @@ def save_model(model, path="classifier.joblib"):
 def load_model(path="classifier.joblib"):
     """Charge un modèle sauvegardé avec joblib."""
     return joblib.load(path)
+
+
+def predict(model, features):
+    """Prédit si un client part (1) ou reste (0).
+
+    Args:
+        model: modèle entraîné.
+        features (dict): valeurs des 9 caractéristiques du client
+            (Gender : 0 = Female, 1 = Male).
+
+    Returns:
+        int: 1 si le client part, 0 sinon.
+
+    Raises:
+        ValueError: si une caractéristique est manquante.
+    """
+    missing = [name for name in FEATURES if name not in features]
+    if missing:
+        raise ValueError(f"Caractéristiques manquantes : {missing}")
+    row = pd.DataFrame([[features[name] for name in FEATURES]], columns=FEATURES)
+    return int(model.predict(row)[0])
